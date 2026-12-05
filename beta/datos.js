@@ -1,6 +1,6 @@
 /* MADAC · capa de datos con Firebase (versión de prueba en /beta).
  * Fase A: las hojas siguen siendo la fuente oficial; el servidor copia cada cambio a Firestore cada minuto.
- * Aquí las LECTURAS de tickets, inspecciones, recorridos, Proveedores e Insumos salen de la copia en el celular (Firestore con caché persistente),
+ * Aquí las LECTURAS de tickets, inspecciones, recorridos, Proveedores, Insumos y Clientes salen de la copia en el celular (Firestore con caché persistente),
  * trayendo del servidor solo lo que cambió (_sync). Las ESCRITURAS siguen yendo al servidor como hoy.
  * Si algo falla, se usa el camino de siempre (servidor). */
 (function () {
@@ -132,8 +132,19 @@
   function conItems(d, K) { var o = campos(d, K); o.items = json(o.items, []); return o; }                                      // leerJ_
   function conId(a) { return a.filter(function (d) { return d.id != null && String(d.id) !== ''; }); }
 
+  /* ---------- Clientes del Helpdesk ---------- */
+  var CK = ['id', 'nombre', 'unidad', 'tipo', 'telefono', 'correo', 'ubicacion', 'notas', 'estado', 'alias', 'creado', 'actualizado', 'creadoPor'];
+  function veHd(c) { return c.rol === 'hd' || c.rol === 'om2' || !!c.gestor; }   // infoHd_ del servidor
+
   /* ---------- operaciones que se sirven desde la copia ---------- */
   var OPS = {
+    listarClientes: function (s) {
+      if (!veHd(s.claims)) return null;
+      return leer(s.uid, 'clientes').then(function (a) {
+        return a && conId(a).map(function (d) { var o = campos(d, CK); if (!o.estado) o.estado = 'Activo'; return o; })
+          .sort(function (x, y) { return x.nombre.localeCompare(y.nombre, 'es'); });
+      });
+    },
     listarInsumos: function (s) {
       if (!aprueba(s.claims)) return null;
       return leer(s.uid, 'insumos').then(function (a) {
