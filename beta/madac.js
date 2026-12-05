@@ -33,9 +33,9 @@
   function llamar(fn, args) {
     var F = window.MADAC_FS;
     if (F && F.activo && F.maneja(fn)) {
-      return F.llamar(fn, args).then(function (r) { return r != null ? r : llamarServidor(fn, args).then(function (x) { F.despues(fn); return x; }); });
+      return F.llamar(fn, args).then(function (r) { return r != null ? r : llamarServidor(fn, args).then(function (x) { F.despues(fn, args); return x; }); });
     }
-    return llamarServidor(fn, args).then(function (r) { if (F && F.activo) F.despues(fn); return r; });
+    return llamarServidor(fn, args).then(function (r) { if (F && F.activo) F.despues(fn, args); return r; });
   }
   if (window.MADAC_FS && window.MADAC_FS.conectar) window.MADAC_FS.conectar(llamarServidor);
   function runner(ok, fail) {

@@ -1,6 +1,6 @@
 /* MADAC · capa de datos con Firebase (versión de prueba en /beta).
  * Fase A: las hojas siguen siendo la fuente oficial; el servidor copia cada cambio a Firestore cada minuto.
- * Aquí las LECTURAS de tickets, inspecciones y recorridos salen de la copia en el celular (Firestore con caché persistente),
+ * Aquí las LECTURAS de tickets, inspecciones, recorridos y Proveedores salen de la copia en el celular (Firestore con caché persistente),
  * trayendo del servidor solo lo que cambió (_sync). Las ESCRITURAS siguen yendo al servidor como hoy.
  * Si algo falla, se usa el camino de siempre (servidor). */
 (function () {
@@ -99,8 +99,58 @@
   function puedeInsp(rol, mod) { return mod === 'om' ? ['om2', 'om1'].indexOf(rol) >= 0 : mod === 'al' ? ['om2', 'om1', 'al'].indexOf(rol) >= 0 : false; }
   function datosInsp(d) { try { return JSON.parse(d.datos_no_editar); } catch (e) { return null; } }
 
+  /* ---------- Proveedores (aire acondicionado y elevadores) ---------- */
+  // Por ahora solo para Nivel 1 y 2 (leen ambos sistemas). Los técnicos proveedores siguen por el servidor
+  // hasta crear los índices de Firebase por sistema.
+  var FRECS = { D: 'Diaria', S: 'Semanal', M: 'Mensual', T: 'Trimestral', SA: 'Semestral', A: 'Anual', '2A': 'Cada 2 años',
+    '5A': 'Cada 5 años', H: 'Por horas', AN: 'Según análisis' };   // igual que FRECS en Code.gs
+  function puedePr(rol, sis) { return (sis === 'aa' || sis === 'ee') && (rol === 'om2' || rol === 'om1'); }
+  function delSis(a, sis) { return a.filter(function (d) { return d.sis === sis && String(d.id || '').trim(); }); }
+  function campos(d, claves) { var o = {}; claves.forEach(function (k) { o[k] = String(d[k] == null ? '' : d[k]); }); return o; }
+  function json(v, def) { try { return v ? JSON.parse(v) : def; } catch (e) { return def; } }
+  var IK = ['id', 'codigo', 'nombre', 'tipoEquipo', 'componente', 'ubicacion', 'marca', 'modelo', 'serie', 'capacidad',
+    'electrico', 'motores', 'vfd', 'vfdDatos', 'paradas', 'estado', 'observaciones', 'fotos', 'creado', 'actualizado', 'actualizadoPor',
+    'criticidad', 'plan', 'estadoPlan', 'fuentePlan', 'instalado', 'vidaUtil', 'repuestos', 'permisoVence', 'ultimaPrueba', 'empresaMant'];
+  var SK = ['id', 'ticket', 'tipo', 'mes', 'equipoId', 'codigo', 'equipo', 'tipoEquipo', 'componente', 'ubicacion',
+    'estado', 'prioridad', 'tecnico', 'fechaLimite', 'horaApertura', 'horaCierre', 'tareas', 'lecturas',
+    'observaciones', 'descripcion', 'fotosAntes', 'fotosDespues', 'origen', 'creado', 'actualizado', 'planTareas'];
+  var PLK = ['id', 'sis', 'plan', 'frec', 'tarea', 'quien', 'fuente', 'mesInicio', 'activo', 'orden', 'actualizado', 'actualizadoPor'];
+  // El servidor genera los preventivos del mes la primera vez que alguien abre las solicitudes en el mes.
+  // Por eso, la primera apertura del mes en este celular va al servidor; las demás salen de la copia.
+  function mesHoy() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2); }
+  function claveMes(sis) { return 'madac_fs_mes_st_' + sis; }
+
   /* ---------- operaciones que se sirven desde la copia ---------- */
   var OPS = {
+    listarInventario: function (s, args) {
+      var sis = args[1];
+      if (!puedePr(s.claims.rol, sis)) return null;
+      return leer(s.uid, 'equipos').then(function (a) {
+        return a && delSis(a, sis).map(function (d) { var o = campos(d, IK); o.fotos = lista(o.fotos); return o; });
+      });
+    },
+    listarSolicitudes: function (s, args) {
+      var sis = args[1];
+      if (!puedePr(s.claims.rol, sis)) return null;
+      try { if (localStorage.getItem(claveMes(sis)) !== mesHoy()) return null; } catch (e) { return null; }
+      return leer(s.uid, 'solicitudes_pr').then(function (a) {
+        return a && delSis(a, sis).map(function (d) {
+          var o = campos(d, SK);
+          o.tareas = json(o.tareas, {}); o.lecturas = json(o.lecturas, {}); o.planTareas = json(o.planTareas, []);
+          o.fotosAntes = lista(o.fotosAntes); o.fotosDespues = lista(o.fotosDespues);
+          return o;
+        });
+      });
+    },
+    listarPlanes: function (s, args) {
+      var sis = args[1];
+      if (!puedePr(s.claims.rol, sis)) return null;
+      return leer(s.uid, 'planes').then(function (a) {
+        if (!a) return null;
+        return { planes: a.filter(function (d) { return String(d.id || '').trim() && d.sis === sis; })
+          .map(function (d) { return campos(d, PLK); }), frecs: FRECS };
+      });
+    },
     // misma forma que listar() del servidor
     listar: function (s, args) {
       var mod = args[1];
@@ -160,8 +210,12 @@
     }).catch(function (e) { F.stats.errores.push(fn + ': ' + (e && e.message)); return null; });
   };
   /** Después de cada llamada al servidor. */
-  F.despues = function (fn) {
+  F.despues = function (fn, args) {
     F.stats.servidor++;
+    if (fn === 'listarSolicitudes' && args && args[1]) {
+      // primera vez en el mes: el servidor pudo crear los preventivos; la copia los recibe en ≤1 min
+      try { if (localStorage.getItem(claveMes(args[1])) !== mesHoy()) { localStorage.setItem(claveMes(args[1]), mesHoy()); marcarSucio(); } } catch (e) {}
+    }
     if (SESION.test(fn)) { if (fn !== 'cambiarClave') salir(); return; }
     if (!SOLO_LEE.test(fn)) marcarSucio();
   };
