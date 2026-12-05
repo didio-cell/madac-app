@@ -85,16 +85,43 @@
     document.open(); document.write(html); document.close();
   }
 
+  /* ---------- aviso de versión nueva ---------- */
+  var actual = null, ultimaBusqueda = 0, avisada = false;
+  function buscarNueva(v) {
+    actual = v; ultimaBusqueda = Date.now();
+    if (navigator.onLine === false || avisada) return;
+    descargar(30000).then(function (n) {
+      if (n.v !== actual) { guardar(n); actual = n.v; window.MADAC_ACTUALIZADA = true; avisar(); }
+    }).catch(function () {});
+  }
+  // Un aviso discreto arriba: no recarga solo, para no perder lo que la persona esté llenando.
+  function avisar() {
+    if (avisada || document.getElementById('madac-nueva')) return;
+    avisada = true;
+    var s = document.createElement('style');
+    s.textContent = '#madac-nueva{position:fixed;left:12px;right:12px;top:calc(10px + env(safe-area-inset-top));z-index:2147483000;' +
+      'display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:14px;background:#1f2124;color:#fff;' +
+      'font:500 14px/1.3 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.35);border:1px solid #C9A04A}' +
+      '#madac-nueva span{flex:1}#madac-nueva button{border:0;border-radius:10px;padding:9px 12px;font:600 14px system-ui,sans-serif;cursor:pointer}' +
+      '#madac-nueva .si{background:#C9A04A;color:#1f2124}#madac-nueva .no{background:transparent;color:#bbb;padding:9px 6px}';
+    var d = document.createElement('div'); d.id = 'madac-nueva'; d.setAttribute('role', 'status');
+    d.innerHTML = '<span>Hay una versión nueva de MADAC.</span><button type="button" class="no">Después</button>' +
+      '<button type="button" class="si">Actualizar</button>';
+    d.querySelector('.si').onclick = function () { location.reload(); };
+    d.querySelector('.no').onclick = function () { d.remove(); };
+    (document.head || document.documentElement).appendChild(s); document.body.appendChild(d);
+  }
+
   function iniciar() {
   var previa = guardada();
   if (previa) {
     // Abre de inmediato con la última versión guardada y busca la nueva para la próxima vez.
     mostrar(previa);
-    if (navigator.onLine !== false) {
-      descargar(30000).then(function (n) {
-        if (n.v !== previa.v) { guardar(n); window.MADAC_ACTUALIZADA = true; }
-      }).catch(function () {});
-    }
+    buscarNueva(previa.v);
+    // Si la app queda abierta (en segundo plano) por horas, vuelve a buscar al regresar a ella.
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden && Date.now() - ultimaBusqueda > 30 * 60000) buscarNueva(actual);
+    });
   } else {
     estado('Descargando MADAC por primera vez…');
     descargar(45000).then(function (n) { guardar(n); mostrar(n); })
