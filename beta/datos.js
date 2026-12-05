@@ -1,6 +1,6 @@
 /* MADAC · capa de datos con Firebase (versión de prueba en /beta).
  * Fase A: las hojas siguen siendo la fuente oficial; el servidor copia cada cambio a Firestore cada minuto.
- * Aquí las LECTURAS de tickets salen de la copia en el celular (Firestore con caché persistente),
+ * Aquí las LECTURAS de tickets, inspecciones y recorridos salen de la copia en el celular (Firestore con caché persistente),
  * trayendo del servidor solo lo que cambió (_sync). Las ESCRITURAS siguen yendo al servidor como hoy.
  * Si algo falla, se usa el camino de siempre (servidor). */
 (function () {
@@ -94,8 +94,37 @@
     return o;
   }
 
+  /* ---------- inspecciones (om) y recorridos (al): el registro completo está en "Datos (no editar)" ---------- */
+  var INSP = { om: 'inspecciones_om', al: 'recorridos_al' };
+  function puedeInsp(rol, mod) { return mod === 'om' ? ['om2', 'om1'].indexOf(rol) >= 0 : mod === 'al' ? ['om2', 'om1', 'al'].indexOf(rol) >= 0 : false; }
+  function datosInsp(d) { try { return JSON.parse(d.datos_no_editar); } catch (e) { return null; } }
+
   /* ---------- operaciones que se sirven desde la copia ---------- */
   var OPS = {
+    // misma forma que listar() del servidor
+    listar: function (s, args) {
+      var mod = args[1];
+      if (!puedeInsp(s.claims.rol, mod)) return null;
+      return leer(s.uid, INSP[mod]).then(function (a) {
+        if (!a) return null;
+        return a.map(datosInsp).filter(Boolean).map(function (d) {
+          return { id: d.id, plantilla: d.plantilla, checklist: d.checklist, ubicacion: d.ubicacion, tipo: d.tipo,
+            realizadoPor: d.realizadoPor, fecha: d.fecha, estado: d.estado, resumen: d.resumen || null, creado: d.creado,
+            actualizado: d.actualizado, componente: d.componente || '', nivel: d.nivel || '', tipoRecorrido: d.tipoRecorrido || '',
+            areas: d.areas || [], horaApertura: d.horaApertura || '', horaCierre: d.horaCierre || '' };
+        }).sort(function (a, b) { return (b.creado || 0) - (a.creado || 0); });
+      });
+    },
+    // registro completo de una inspección; si no está en la copia, va al servidor
+    obtener: function (s, args) {
+      var mod = args[1], id = String(args[2] || '');
+      if (!puedeInsp(s.claims.rol, mod)) return null;
+      return leer(s.uid, INSP[mod]).then(function (a) {
+        if (!a) return null;
+        for (var i = 0; i < a.length; i++) { var d = datosInsp(a[i]); if (d && String(d.id) === id) return d; }
+        return null;
+      });
+    },
     listarTrabajos: function (s, args) {
       var mod = args[1];
       var puede = mod === 'om' ? ['om2', 'om1'] : mod === 'al' ? ['om2', 'om1', 'al'] : [];
