@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#16161A">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="MADAC">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<title>MADAC · prueba</title>
+<style>
+html,body{margin:0;height:100%;background:#16161A;color:#F4F2EC;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.c{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:24px;box-sizing:border-box}
+.c img{width:96px;height:96px;border-radius:22px}
+.c p{margin:0;color:#BDB8AC;max-width:320px;line-height:1.4}
+.c button{background:#C9A04A;color:#16161A;border:0;border-radius:10px;padding:12px 22px;font-weight:700;font-size:16px}
+.sp{width:28px;height:28px;border:3px solid #3a3a3f;border-top-color:#C9A04A;border-radius:50%;animation:g 1s linear infinite}
+@keyframes g{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div class="c" id="arranque"><img src="/icons/icon-192.png" alt="MADAC"><div class="sp"></div><p id="estado">Abriendo MADAC…</p></div>
+<script src="fb/firebase-app-compat.js"></script>
+<script src="fb/firebase-auth-compat.js"></script>
+<script src="fb/firebase-firestore-compat.js"></script>
+<script src="datos.js"></script>
+<script src="madac.js"></script>
+</body>
+</html>

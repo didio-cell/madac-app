@@ -1,0 +1,140 @@
+/* MADAC · capa de datos con Firebase (versión de prueba en /beta).
+ * Fase A: las hojas siguen siendo la fuente oficial; el servidor copia cada cambio a Firestore cada minuto.
+ * Aquí las LECTURAS de tickets salen de la copia en el celular (Firestore con caché persistente),
+ * trayendo del servidor solo lo que cambió (_sync). Las ESCRITURAS siguen yendo al servidor como hoy.
+ * Si algo falla, se usa el camino de siempre (servidor). */
+(function () {
+  'use strict';
+  var PROP = 'soho';
+  var CFG = { apiKey: 'AIzaSyBoE2jEpV-JexJR1us8tshb2paH1iGgUzc', authDomain: 'madac-app.firebaseapp.com', projectId: 'madac-app',
+    storageBucket: 'madac-app.firebasestorage.app', messagingSenderId: '996326198385', appId: '1:996326198385:web:751d1b7f2ce21c38ae1fd0' };
+  var TK = ['id', 'estado', 'prioridad', 'trabajo', 'detalle', 'checklist', 'ubicacion', 'accion', 'responsable', 'fechaCompromiso',
+    'fechaCompletado', 'comentarios', 'origen', 'clave', 'fotosHallazgo', 'fotosCierre', 'creado', 'actualizado', 'tipo', 'categoria',
+    'reportadoPor', 'ticket', 'componente', 'horaApertura', 'horaCierre', 'cerradoPor', 'insumos', 'retiro', 'canal', 'solicitante',
+    'contacto', 'ejecutor'];
+  var HD_CAMPOS = ['id', 'ticket', 'estado', 'prioridad', 'trabajo', 'detalle', 'categoria', 'componente', 'ubicacion', 'responsable',
+    'fechaCompromiso', 'fechaCompletado', 'horaApertura', 'horaCierre', 'comentarios', 'cerradoPor', 'reportadoPor', 'solicitante',
+    'contacto', 'fotosHallazgo', 'fotosCierre', 'creado', 'actualizado'];
+  // Operaciones que solo leen (no ensucian la copia local).
+  var SOLO_LEE = /^(listar|obtener|ping|verFoto|infoIA|tokenFirebase|preguntarIA)/;
+  var SESION = /^(iniciarSesion|entrar|cerrarSesion|cambiarClave)$/;
+  var SUCIO = 'madac_fs_sucio', ESPERA_SYNC = 3500, MARGEN_SUCIO = 90000;
+
+  var F = window.MADAC_FS = { activo: false, stats: { cache: 0, servidor: 0, sync: 0, errores: [] } };
+  if (!window.firebase) return;
+  var app = firebase.initializeApp(CFG), auth = firebase.auth(), db = firebase.firestore(app);
+  var persistente = false;
+  var listoPersist = db.enablePersistence({ synchronizeTabs: true }).then(function () { persistente = true; }, function (e) {
+    F.stats.errores.push('persistencia: ' + (e && e.code)); });
+  F.activo = true;
+
+  var servidor = null;                       // lo asigna madac.js: function (fn, args) → Promise
+  F.conectar = function (fnServidor) { servidor = fnServidor; };
+  function sucio() { try { return +(localStorage.getItem(SUCIO) || 0) > Date.now(); } catch (e) { return false; } }
+  function marcarSucio() { try { localStorage.setItem(SUCIO, String(Date.now() + MARGEN_SUCIO)); } catch (e) {} }
+  function conTiempo(p, ms) { return Promise.race([p, new Promise(function (_, no) { setTimeout(function () { no(new Error('tiempo')); }, ms); })]); }
+
+  /* ---------- sesión de Firebase ---------- */
+  var entrando = null;
+  function usuarioActual() {
+    return new Promise(function (ok) { var u = auth.onAuthStateChanged(function (x) { u(); ok(x); }); });
+  }
+  function entrar(pin) {
+    if (entrando) return entrando;
+    entrando = listoPersist.then(usuarioActual).then(function (u) {
+      if (u) return u;
+      if (!servidor || navigator.onLine === false) throw new Error('sin sesión de Firebase');
+      return servidor('tokenFirebase', [pin]).then(function (t) { return auth.signInWithCustomToken(t.token); })
+        .then(function (c) { return c.user; });
+    }).then(function (u) {
+      return u.getIdTokenResult().then(function (r) { return { uid: u.uid, claims: r.claims }; });
+    });
+    entrando.catch(function () { entrando = null; });
+    return entrando;
+  }
+  function salir() { entrando = null; try { localStorage.removeItem(SUCIO); } catch (e) {} return auth.signOut().catch(function () {}); }
+
+  /* ---------- copia local: trae solo lo que cambió ---------- */
+  function col(c) { return db.collection('propiedades').doc(PROP).collection(c); }
+  function claveUlt(uid, c) { return 'madac_fs_ult_' + PROP + '_' + uid + '_' + c; }
+  var enCurso = {};
+  function sincronizar(uid, c) {
+    if (navigator.onLine === false) return Promise.resolve(0);
+    if (enCurso[c]) return enCurso[c];
+    var k = claveUlt(uid, c), ult = persistente ? (localStorage.getItem(k) || '') : '';
+    var q = ult ? col(c).where('_sync', '>', ult) : col(c);
+    enCurso[c] = q.get({ source: 'server' }).then(function (s) {
+      var m = ult; s.forEach(function (d) { var v = d.get('_sync') || ''; if (v > m) m = v; });
+      if (m && persistente) localStorage.setItem(k, m);
+      F.stats.sync += s.size; enCurso[c] = null; return s.size;
+    }, function (e) { enCurso[c] = null; throw e; });
+    return enCurso[c];
+  }
+  function deLaCopia(c) {
+    return col(c).get({ source: 'cache' }).then(function (s) {
+      var a = []; s.forEach(function (d) { var o = d.data(); if (!o._borrado) a.push(o); });
+      a.sort(function (x, y) { return (+x._fila || 0) - (+y._fila || 0); });
+      return a;
+    });
+  }
+  /** Actualiza (con tope de tiempo) y lee la copia. Si la copia está vacía y no se pudo actualizar, devuelve null. */
+  function leer(uid, c) {
+    return conTiempo(sincronizar(uid, c), ESPERA_SYNC).catch(function (e) { F.stats.errores.push(c + ': ' + (e && e.message)); })
+      .then(function () { return deLaCopia(c); })
+      .then(function (a) {
+        if (!a.length) { try { localStorage.removeItem(claveUlt(uid, c)); } catch (e) {} return null; }
+        return a;
+      });
+  }
+  /* ---------- mismas formas que devuelve el servidor (leerT_, vistaHd_) ---------- */
+  function lista(v) { return v ? String(v).split(',').filter(String) : []; }
+  function comoTicket(d) {
+    var o = {}; TK.forEach(function (k) { o[k] = String(d[k] == null ? '' : d[k]); });
+    o.fotosHallazgo = lista(o.fotosHallazgo); o.fotosCierre = lista(o.fotosCierre);
+    return o;
+  }
+
+  /* ---------- operaciones que se sirven desde la copia ---------- */
+  var OPS = {
+    listarTrabajos: function (s, args) {
+      var mod = args[1];
+      var puede = mod === 'om' ? ['om2', 'om1'] : mod === 'al' ? ['om2', 'om1', 'al'] : [];
+      if (puede.indexOf(s.claims.rol) < 0) return null;
+      return leer(s.uid, 'tickets_' + mod).then(function (a) {
+        return a && a.filter(function (d) { return String(d.id || '').trim(); }).map(comoTicket);
+      });
+    },
+    listarHelpdesk: function (s) {
+      if (s.claims.rol !== 'om2') return null;   // el rol Helpdesk sigue por el servidor por ahora
+      return Promise.all([leer(s.uid, 'tickets_om'), leer(s.uid, 'tickets_al')]).then(function (r) {
+        if (!r[0] || !r[1]) return null;
+        var out = [];
+        [['om', r[0]], ['al', r[1]]].forEach(function (x) {
+          x[1].forEach(function (d) {
+            if (!String(d.id || '').trim() || d.canal !== 'Helpdesk') return;
+            var t = comoTicket(d), v = {}; HD_CAMPOS.forEach(function (k) { v[k] = t[k]; }); v.mod = x[0]; out.push(v);
+          });
+        });
+        return out;
+      });
+    }
+  };
+
+  /** ¿Esta operación se puede servir desde la copia? */
+  F.maneja = function (fn) { return !!OPS[fn] && !sucio(); };
+  /** Devuelve el resultado o null (null = usar el servidor). */
+  F.llamar = function (fn, args) {
+    var t0 = Date.now();
+    return entrar(args[0]).then(function (s) { return OPS[fn](s, args); }).then(function (r) {
+      if (r != null) { F.stats.cache++; F.stats.ultimo = fn + ' ' + (Date.now() - t0) + ' ms'; }
+      return r;
+    }).catch(function (e) { F.stats.errores.push(fn + ': ' + (e && e.message)); return null; });
+  };
+  /** Después de cada llamada al servidor. */
+  F.despues = function (fn) {
+    F.stats.servidor++;
+    if (SESION.test(fn)) { if (fn !== 'cambiarClave') salir(); return; }
+    if (!SOLO_LEE.test(fn)) marcarSucio();
+  };
+  F.salir = salir;
+})();
