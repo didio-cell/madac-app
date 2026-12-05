@@ -1,6 +1,6 @@
 /* MADAC · capa de datos con Firebase (versión de prueba en /beta).
  * Fase A: las hojas siguen siendo la fuente oficial; el servidor copia cada cambio a Firestore cada minuto.
- * Aquí las LECTURAS de tickets, inspecciones, recorridos y Proveedores salen de la copia en el celular (Firestore con caché persistente),
+ * Aquí las LECTURAS de tickets, inspecciones, recorridos, Proveedores e Insumos salen de la copia en el celular (Firestore con caché persistente),
  * trayendo del servidor solo lo que cambió (_sync). Las ESCRITURAS siguen yendo al servidor como hoy.
  * Si algo falla, se usa el camino de siempre (servidor). */
 (function () {
@@ -120,8 +120,38 @@
   function mesHoy() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2); }
   function claveMes(sis) { return 'madac_fs_mes_st_' + sis; }
 
+  /* ---------- Inventario de insumos ---------- */
+  // Igual que infoInv_ del servidor: aprueban Nivel 2 y administración (gestor).
+  // Por ahora la copia sirve solo a quienes aprueban (ven todo); los demás siguen por el servidor.
+  var IKV = ['id', 'codigo', 'producto', 'categoria', 'almacen', 'unidad', 'minimo', 'existencia', 'estado', 'creado', 'actualizado', 'actualizadoPor'];
+  var RK = ['id', 'ticket', 'estado', 'solicitante', 'usuario', 'fecha', 'destino', 'componente', 'ticketRel', 'resumen', 'items', 'resueltoPor', 'fechaRes', 'comentario', 'actualizado'];
+  var EK = ['id', 'ticket', 'tipo', 'fecha', 'proveedor', 'documento', 'resumen', 'items', 'registradoPor', 'obs'];
+  function aprueba(c) { return c.rol === 'om2' || !!c.gestor; }
+  function num(v) { var n = Number(String(v == null ? '' : v).replace(',', '.')); return isFinite(n) ? Math.round(n * 1000) / 1000 : 0; }   // num_ del servidor
+  function estadoIns(ex, mn) { return ex <= 0 ? 'Sin existencia' : (ex < mn ? 'Bajo mínimo' : 'OK'); }                         // estadoIns_
+  function conItems(d, K) { var o = campos(d, K); o.items = json(o.items, []); return o; }                                      // leerJ_
+  function conId(a) { return a.filter(function (d) { return d.id != null && String(d.id) !== ''; }); }
+
   /* ---------- operaciones que se sirven desde la copia ---------- */
   var OPS = {
+    listarInsumos: function (s) {
+      if (!aprueba(s.claims)) return null;
+      return leer(s.uid, 'insumos').then(function (a) {
+        return a && conId(a).map(function (d) {
+          var o = campos(d, IKV); o.minimo = num(o.minimo); o.existencia = num(o.existencia);
+          o.estado = estadoIns(o.existencia, o.minimo); return o;
+        });
+      });
+    },
+    listarRetiros: function (s) {
+      if (!aprueba(s.claims)) return null;
+      return leer(s.uid, 'retiros').then(function (a) { return a && conId(a).map(function (d) { return conItems(d, RK); }); });
+    },
+    listarEntradas: function (s) {
+      if (!aprueba(s.claims)) return null;
+      // Si aún no hay entradas registradas, la copia está vacía y leer() devuelve null: va al servidor (que devuelve []).
+      return leer(s.uid, 'entradas').then(function (a) { return a && conId(a).map(function (d) { return conItems(d, EK); }); });
+    },
     listarInventario: function (s, args) {
       var sis = args[1];
       if (!puedePr(s.claims.rol, sis)) return null;
