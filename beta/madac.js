@@ -105,7 +105,9 @@
     var v = global('view');
     if (VISTAS_SEGURAS.indexOf(v) < 0) return false;
     var m = document.getElementById('modal'); if (m && !m.hidden) return false;
-    var a = document.activeElement; if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return false;
+    // Un campo con el cursor solo frena si ya tiene algo escrito (el inicio de sesión pone el cursor solo).
+    var a = document.activeElement; if (a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && String(a.value || '').trim()) return false;
+    if (v === 'login' && [].some.call(document.querySelectorAll('input'), function (i) { return String(i.value || '').trim(); })) return false;
     var p = global('pending'); if (p && typeof p === 'object' && Object.keys(p).length) return false;
     if (+global('inflight') > 0) return false;
     var s = document.getElementById('saving'); if (s && /Guardando/i.test(s.textContent || '')) return false;
