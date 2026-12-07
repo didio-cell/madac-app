@@ -19,6 +19,7 @@
   var SOLO_LEE = /^(listar|obtener|ping|verFoto|infoIA|tokenFirebase|preguntarIA)/;
   var SESION = /^(iniciarSesion|entrar|cerrarSesion|cambiarClave)$/;
   var SUCIO = 'madac_fs_sucio', ESPERA_SYNC = 3500, MARGEN_SUCIO = 90000;
+  var DUENO = 'madac_fs_dueno';   // huella de la sesión de la app a la que pertenece la copia de este celular
 
   var F = window.MADAC_FS = { activo: false, stats: { cache: 0, servidor: 0, sync: 0, errores: [] } };
   if (!window.firebase) return;
@@ -35,24 +36,54 @@
   function conTiempo(p, ms) { return Promise.race([p, new Promise(function (_, no) { setTimeout(function () { no(new Error('tiempo')); }, ms); })]); }
 
   /* ---------- sesión de Firebase ---------- */
-  var entrando = null;
+  // H5: la copia del celular pertenece a UNA sesión de la app. Si entra otra persona (o la misma con otra sesión),
+  // o alguien cierra sesión, se borra la copia completa (caché de Firestore y marcas en localStorage) antes de seguir.
+  var entrando = null, borrando = null;
+  function huella(pin) {   // no se guarda la sesión tal cual, solo una huella
+    var h = 5381, t = String(pin || ''); for (var i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0;
+    return 'h' + (h >>> 0).toString(36) + '_' + t.length;
+  }
+  function dueno() { try { return localStorage.getItem(DUENO) || ''; } catch (e) { return ''; } }
+  function borrarMarcas() {
+    try {
+      var k = [], i;
+      for (i = 0; i < localStorage.length; i++) if (/^madac_fs_/.test(localStorage.key(i))) k.push(localStorage.key(i));
+      k.forEach(function (x) { localStorage.removeItem(x); });
+    } catch (e) {}
+  }
+  /** Cierra la sesión de Firebase y borra la copia del celular. Después de esto la página sigue solo con el servidor. */
+  function borrarCopia(motivo) {
+    if (borrando) return borrando;
+    entrando = null; F.activo = false; F.stats.borrada = motivo || 'salir';
+    borrarMarcas();
+    borrando = auth.signOut().catch(function () {})
+      .then(function () { return db.terminate(); })
+      .then(function () { return db.clearPersistence(); })
+      .catch(function (e) { F.stats.errores.push('borrar copia: ' + (e && (e.code || e.message))); });
+    return borrando;
+  }
   function usuarioActual() {
     return new Promise(function (ok) { var u = auth.onAuthStateChanged(function (x) { u(); ok(x); }); });
   }
   function entrar(pin) {
     if (entrando) return entrando;
+    var mia = huella(pin);
     entrando = listoPersist.then(usuarioActual).then(function (u) {
-      if (u) return u;
+      if (u && dueno() === mia) return u;
+      if (u || dueno()) {   // la copia es de otra sesión: se borra y esta página sigue por el servidor
+        borrarCopia('otra sesion');
+        throw new Error('copia de otra sesión: borrada');
+      }
       if (!servidor || navigator.onLine === false) throw new Error('sin sesión de Firebase');
       return servidor('tokenFirebase', [pin]).then(function (t) { return auth.signInWithCustomToken(t.token); })
-        .then(function (c) { return c.user; });
+        .then(function (c) { try { localStorage.setItem(DUENO, mia); } catch (e) {} return c.user; });
     }).then(function (u) {
       return u.getIdTokenResult().then(function (r) { return { uid: u.uid, claims: r.claims }; });
     });
     entrando.catch(function () { entrando = null; });
     return entrando;
   }
-  function salir() { entrando = null; try { localStorage.removeItem(SUCIO); } catch (e) {} return auth.signOut().catch(function () {}); }
+  function salir() { return borrarCopia('salir'); }
 
   /* ---------- copia local: trae solo lo que cambió ---------- */
   function col(c) { return db.collection('propiedades').doc(PROP).collection(c); }
