@@ -212,8 +212,12 @@
   function enviar(it, diferido) {
     return argsReales(it).then(function (a) { return servidor(it.fn, a, { op: it.op, hora: it.hora, diferido: !!diferido }); });
   }
+  var CREA = { crear: 2, crearTrabajo: 2, crearRetiro: 1, crearCorrectivo: 2 };   // posición de los datos en los argumentos
   function alEnviar(it, r) {   // lo que queda después de que el servidor aceptó una operación
     if (it.foto) { C.mapa[it.foto] = r; kv('mapa', C.mapa); }
+    // si el servidor creó el registro con otro ID, lo que sigue en la cola se envía con el ID del servidor
+    var p = CREA[it.fn], idc = p != null && it.args[p] && it.args[p].id;
+    if (idc && r && r.id && r.id !== idc) { C.mapa[idc] = r.id; kv('mapa', C.mapa); }
     if (window.MADAC_FS && window.MADAC_FS.activo) window.MADAC_FS.despues(it.fn, it.args);
   }
   function guardarFoto(it) { return poner('fotos', { id: it.foto, b64: it.b64, t: Date.now() }).then(function () { delete it.b64; }); }
