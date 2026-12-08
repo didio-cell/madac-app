@@ -14,15 +14,23 @@
   }
 
   /* ---------- puente: google.script.run → fetch a Apps Script ---------- */
-  function llamarServidor(fn, args) {
+  // extra (Fase B): { op, hora, diferido } para la cola sin señal (el servidor no repite una operación ya hecha).
+  function llamarServidor(fn, args, extra) {
+    var cuerpo = { fn: fn, args: args };
+    if (extra) for (var k in extra) cuerpo[k] = extra[k];
+    var ctl = ('AbortController' in window) ? new AbortController() : null;
+    var t = ctl ? setTimeout(function () { ctl.abort(); }, 30000) : 0;
     return fetch(MADAC_EXEC, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ fn: fn, args: args })
+      body: JSON.stringify(cuerpo),
+      signal: ctl ? ctl.signal : undefined
     }).then(function (r) {
+      clearTimeout(t);
       if (!r.ok) throw new Error('El servidor respondió ' + r.status);
       return r.json();
     }, function () {
+      clearTimeout(t);
       throw new Error('Sin conexión. Revisa la señal e inténtalo de nuevo.');
     }).then(function (o) {
       if (!o || !o.ok) throw new Error((o && o.e) || 'Error del servidor');
@@ -30,14 +38,33 @@
     });
   }
   // Fase A: algunas lecturas salen de la copia de Firebase en el celular; el resto, del servidor.
-  function llamar(fn, args) {
+  function leerNormal(fn, args) {
     var F = window.MADAC_FS;
     if (F && F.activo && F.maneja(fn)) {
       return F.llamar(fn, args).then(function (r) { return r != null ? r : llamarServidor(fn, args).then(function (x) { F.despues(fn, args); return x; }); });
     }
     return llamarServidor(fn, args).then(function (r) { if (F && F.activo) F.despues(fn, args); return r; });
   }
+  // Fase B: las escrituras de checklists, tickets, insumos y proveedores pasan por la cola sin señal (cola.js).
+  function llamar(fn, args) {
+    var C = window.MADAC_COLA;
+    if (!C) return leerNormal(fn, args);
+    if (C.esEscritura(fn)) return C.escribir(fn, args);
+    if (fn === 'cerrarSesion') {
+      // con cambios sin enviar, la sesión se cierra en el servidor después de enviarlos; la copia del celular se borra ya
+      return C.antesDeSalir().then(function (n) {
+        if (!n) return leerNormal(fn, args);
+        if (window.MADAC_FS && window.MADAC_FS.salir) window.MADAC_FS.salir();
+        return C.salirDespues(args);
+      });
+    }
+    return C.antes(fn, args).then(function (v) {
+      if (v !== undefined) return v;
+      return leerNormal(fn, args).then(function (r) { return C.encima(fn, args, r); });
+    });
+  }
   if (window.MADAC_FS && window.MADAC_FS.conectar) window.MADAC_FS.conectar(llamarServidor);
+  if (window.MADAC_COLA && window.MADAC_COLA.conectar) window.MADAC_COLA.conectar(llamarServidor);
   function runner(ok, fail) {
     return new Proxy({}, {
       get: function (_, k) {

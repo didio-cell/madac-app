@@ -17,7 +17,8 @@
     'contacto', 'fotosHallazgo', 'fotosCierre', 'creado', 'actualizado'];
   // Operaciones que solo leen (no ensucian la copia local).
   var SOLO_LEE = /^(listar|obtener|ping|verFoto|infoIA|tokenFirebase|preguntarIA)/;
-  var SESION = /^(iniciarSesion|entrar|cerrarSesion|cambiarClave)$/;
+  // Solo cerrar sesión borra la copia. 'entrar' (abrir la app) no; otra sesión en el celular se detecta con la huella (entrar()).
+  var SESION = /^(cerrarSesion)$/;
   var SUCIO = 'madac_fs_sucio', ESPERA_SYNC = 3500, MARGEN_SUCIO = 90000;
   var DUENO = 'madac_fs_dueno';   // huella de la sesión de la app a la que pertenece la copia de este celular
 
@@ -212,7 +213,7 @@
     listarSolicitudes: function (s, args) {
       var sis = args[1];
       if (!puedePr(s.claims.rol, sis)) return null;
-      try { if (localStorage.getItem(claveMes(sis)) !== mesHoy()) return null; } catch (e) { return null; }
+      try { if (navigator.onLine !== false && localStorage.getItem(claveMes(sis)) !== mesHoy()) return null; } catch (e) { return null; }
       return leer(s.uid, 'solicitudes_pr', filtroPr(s.claims.rol, sis)).then(function (a) {
         return a && delSis(a, sis).map(function (d) {
           var o = campos(d, SK);
@@ -282,7 +283,8 @@
   };
 
   /** ¿Esta operación se puede servir desde la copia? */
-  F.maneja = function (fn) { return !!OPS[fn] && !sucio(); };
+  // Sin señal se usa siempre la copia (aunque haya cambios recientes que aún no llegan: la cola los pone encima).
+  F.maneja = function (fn) { return !!OPS[fn] && (!sucio() || navigator.onLine === false); };
   /** Devuelve el resultado o null (null = usar el servidor). */
   F.llamar = function (fn, args) {
     var t0 = Date.now();
@@ -298,7 +300,8 @@
       // primera vez en el mes: el servidor pudo crear los preventivos; la copia los recibe en ≤1 min
       try { if (localStorage.getItem(claveMes(args[1])) !== mesHoy()) { localStorage.setItem(claveMes(args[1]), mesHoy()); marcarSucio(); } } catch (e) {}
     }
-    if (SESION.test(fn)) { if (fn !== 'cambiarClave') salir(); return; }
+    if (SESION.test(fn)) { salir(); return; }
+    if (/^(iniciarSesion|entrar|cambiarClave)$/.test(fn)) return;
     if (!SOLO_LEE.test(fn)) marcarSucio();
   };
   F.salir = salir;
