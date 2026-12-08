@@ -279,10 +279,10 @@
     it.intentos++;
     return enviar(it, true).then(function (r) {
       alEnviar(it, r);
-      return quitar('ops', it.seq).then(function () { C.items.splice(C.items.indexOf(it), 1); });
+      return quitar('ops', it.seq).then(function () { C.items.splice(C.items.indexOf(it), 1); if (it.fn === 'cerrarSesion') C.limpiarSalida(); });
     }, function (e) {
       if (transitorio(e)) { poner('ops', it); C.ultimoError = String(e.message || e); throw e; }
-      if (it.fn === 'cerrarSesion') return quitar('ops', it.seq).then(function () { C.items.splice(C.items.indexOf(it), 1); });
+      if (it.fn === 'cerrarSesion') return quitar('ops', it.seq).then(function () { C.items.splice(C.items.indexOf(it), 1); C.limpiarSalida(); });
       it.estado = 'error'; it.error = String(e.message || e);
       if (it.foto) { C.mapa[it.foto] = ''; kv('mapa', C.mapa); }   // la foto no subió: se quita de lo que sigue
       return poner('ops', it);
@@ -381,6 +381,19 @@
       }
     } catch (e) { C.ultimoError = 'encima: ' + e.message; }
     return r;
+  };
+  /** Seguridad (8 dic): al cerrar sesión se borran del celular las fotos ya enviadas y los datos de inicio de sesión guardados
+   *  para entrar sin señal. Lo que sigue pendiente en la cola se conserva hasta enviarse. */
+  C.limpiarSalida = function () {
+    return listo.then(function () {
+      var usadas = {};
+      C.items.forEach(function (it) { if (it.foto) usadas[it.foto] = 1; JSON.stringify(it.args).replace(/"(lf[a-z0-9]+)"/g, function (_, x) { usadas[x] = 1; }); });
+      return Promise.all([todos('fotos'), todos('kv')]).then(function (r) {
+        (r[0] || []).forEach(function (f) { if (!usadas[f.id]) quitar('fotos', f.id); });
+        (r[1] || []).forEach(function (x) { if (/^entrar_/.test(x.k)) quitar('kv', x.k); });
+        if (!C.items.length) { C.mapa = {}; kv('mapa', {}); }
+      });
+    }).catch(function () {});
   };
   /** Cerrar sesión con cambios sin enviar: se intenta enviar primero; si no hay señal, se avisa. */
   C.antesDeSalir = function () {

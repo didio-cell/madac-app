@@ -53,7 +53,7 @@
     if (fn === 'cerrarSesion') {
       // con cambios sin enviar, la sesión se cierra en el servidor después de enviarlos; la copia del celular se borra ya
       return C.antesDeSalir().then(function (n) {
-        if (!n) return leerNormal(fn, args);
+        if (!n) return leerNormal(fn, args).then(function (r) { C.limpiarSalida(); return r; }, function (e) { C.limpiarSalida(); throw e; });
         if (window.MADAC_FS && window.MADAC_FS.salir) window.MADAC_FS.salir();
         return C.salirDespues(args);
       });
