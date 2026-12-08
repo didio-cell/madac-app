@@ -1,5 +1,5 @@
 /* MADAC · service worker: guarda la cáscara para abrir sin señal. */
-var CACHE = 'madac-cascara-v1';
+var CACHE = 'madac-cascara-v2';
 var ARCHIVOS = ['./', 'index.html', 'madac.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png'];
 
@@ -19,6 +19,8 @@ self.addEventListener('fetch', function (e) {
     if (r && r.ok) { var copia = r.clone(); caches.open(CACHE).then(function (c) { c.put(e.request, copia); }); }
     return r;
   }).catch(function () {
-    return caches.match(e.request, { ignoreSearch: true }).then(function (r) { return r || caches.match('index.html'); });
+    // primero la copia exacta (con su ?v=); solo si no hay, cualquier copia del mismo archivo
+    return caches.match(e.request).then(function (r) { return r || caches.match(e.request, { ignoreSearch: true }); })
+      .then(function (r) { return r || caches.match('index.html'); });
   }));
 });
