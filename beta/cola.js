@@ -8,7 +8,7 @@
   'use strict';
   // Escrituras que pueden esperar a la señal (checklists, tickets, insumos y proveedores).
   var ESCRIBE = { crear: 1, guardar: 1, subirFoto: 1, generarTrabajos: 1, crearTrabajo: 1, guardarTrabajo: 1,
-    solicitarInsumosTicket: 1, marcarSinInsumos: 1, crearRetiro: 1, cancelarRetiro: 1, guardarSolicitud: 1, crearCorrectivo: 1, subirFotoPr: 1 };
+    solicitarInsumosTicket: 1, marcarSinInsumos: 1, crearRetiro: 1, cancelarRetiro: 1, guardarSolicitud: 1, crearCorrectivo: 1, subirFotoPr: 1, solicitarConfirmacion: 1 };
   var DIAS_FOTOS = 7;
   var C = window.MADAC_COLA = { items: [], mapa: {}, enviando: false, ultimoError: '' };
   var servidor = null;   // function (fn, args, extra) → Promise; la asigna madac.js
@@ -29,7 +29,7 @@
     return a;
   }
   function global(n) { try { return (0, eval)('typeof ' + n + ' === "undefined" ? undefined : ' + n); } catch (e) { return undefined; } }
-  function yo() { var i = global('INFO') || {}; return { nombre: i.nombre || '', usuario: i.usuario || '' }; }
+  function yo() { var i = global('INFO') || {}; return { nombre: i.nombre || '', usuario: i.usuario || '', gestor: !!i.gestor }; }
   function enLinea() { return navigator.onLine !== false; }
   /** Errores que no son del servidor sino de la señal: la operación se queda en la cola y se reintenta. */
   function transitorio(e) { return /^Sin conexi[oó]n|El servidor respondi[oó] 5\d\d|El servidor respondi[oó] 429|tard[oó] demasiado/i.test(String((e && e.message) || e)); }
@@ -91,11 +91,20 @@
   function aplicarTicket(o, fn, args) {
     if (fn === 'guardarTrabajo') {
       var c = args[3] || {}, antes = o.estado;
-      Object.keys(c).forEach(function (k) { if (['id', 'creado', 'ticket', 'origen', 'clave', 'cerradoPor', 'insumos', 'retiro'].indexOf(k) < 0) o[k] = c[k]; });
+      Object.keys(c).forEach(function (k) { if (['id', 'creado', 'ticket', 'origen', 'clave', 'cerradoPor', 'insumos', 'retiro', 'canal', 'solicitante', 'contacto',
+        'confEstado', 'confSolicitud', 'confRespuesta', 'confDetalle'].indexOf(k) < 0) o[k] = c[k]; });
       if (o.estado === 'Completado' && antes !== 'Completado') { o.fechaCompletado = o.fechaCompletado || hoy(); o.horaCierre = o.horaCierre || ahora(); o.cerradoPor = yo().nombre; }
       if (o.estado !== 'Completado' && antes === 'Completado') { o.fechaCompletado = ''; o.horaCierre = ''; o.cerradoPor = ''; }
       o.actualizado = ahora();
     } else if (fn === 'solicitarInsumosTicket') { o.insumos = 'Sí'; o.actualizado = ahora(); }
+    else if (fn === 'solicitarConfirmacion') {
+      if (o.estado !== 'Completado' && ['Solicitada', 'Conforme', 'Sin respuesta'].indexOf(o.confEstado) < 0) {
+        var nota = String(args[3] || '').trim();
+        o.confEstado = 'Solicitada'; o.confSolicitud = ahora() + ' · ' + (yo().nombre || '') + (nota ? ' · ' + nota : ''); o.confRespuesta = ''; o.confDetalle = '';
+        if (o.estado === 'Pendiente') o.estado = 'En proceso';
+        o.actualizado = ahora();
+      }
+    }
     else if (fn === 'marcarSinInsumos') { if (!o.insumos) o.insumos = 'No'; }
     return o;
   }
@@ -154,11 +163,23 @@
       if (t.insumos === 'Sí') o.retiroInfo = retiroProv(nuevoId('r'), { destino: t.trabajo, componente: t.componente, items: t.items });
       return o;
     },
-    guardarTrabajo: function (a) { return aplicarTicket(ticketBase(a[1], a[2]), 'guardarTrabajo', a); },
+    guardarTrabajo: function (a) {
+      var o = ticketBase(a[1], a[2]), c = a[3] || {};
+      // v14.14: un ticket de Helpdesk se cierra solo con la confirmación del cliente (igual que el servidor)
+      if (o.canal === 'Helpdesk' && c.estado === 'Completado' && o.estado !== 'Completado' && ['Conforme', 'Sin respuesta'].indexOf(o.confEstado) < 0 && !yo().gestor)
+        throw new Error('Antes de cerrar, solicita a Helpdesk que confirme con el cliente.');
+      return aplicarTicket(o, 'guardarTrabajo', a);
+    },
     solicitarInsumosTicket: function (a) {
       var o = aplicarTicket(ticketBase(a[1], a[2]), 'solicitarInsumosTicket', a);
       o.retiroInfo = retiroProv(nuevoId('r'), { destino: (o.ticket ? o.ticket + ' · ' : '') + (o.trabajo || 'Actividad'), componente: o.componente, items: a[3] }, o.ticket);
       return o;
+    },
+    solicitarConfirmacion: function (a) {
+      var o = ticketBase(a[1], a[2]);
+      if (o.canal && o.canal !== 'Helpdesk') throw new Error('Solo los tickets que llegaron por Helpdesk llevan confirmación del cliente.');
+      if (o.estado === 'Completado') throw new Error('Este ticket ya está cerrado.');
+      return aplicarTicket(o, 'solicitarConfirmacion', a);
     },
     marcarSinInsumos: function (a) { var o = aplicarTicket(ticketBase(a[1], a[2]), 'marcarSinInsumos', a); return { insumos: o.insumos, retiro: o.retiro || '' }; },
     crearRetiro: function (a) { var d = a[1] || {}; if (!String(d.destino || '').trim()) throw new Error('Indica para qué se usarán los insumos.'); return retiroProv(d.id, d); },
@@ -307,7 +328,7 @@
         C.items.forEach(function (it) {
           if (it.estado !== 'pendiente' || it.args[1] !== mod) return;
           if (it.fn === 'crearTrabajo' && it.prov && !ids[it.prov.id]) { var n = copia(it.prov); delete n.retiroInfo; r.unshift(n); ids[n.id] = n; }
-          else if (/^(guardarTrabajo|solicitarInsumosTicket|marcarSinInsumos)$/.test(it.fn) && ids[it.args[2]]) aplicarTicket(ids[it.args[2]], it.fn, it.args);
+          else if (/^(guardarTrabajo|solicitarInsumosTicket|marcarSinInsumos|solicitarConfirmacion)$/.test(it.fn) && ids[it.args[2]]) aplicarTicket(ids[it.args[2]], it.fn, it.args);
         });
       }
       if (fn === 'listar' && Array.isArray(r) && VISTO.insp[mod]) {
@@ -386,7 +407,7 @@
     '#mc-cola-p ul{padding:0;margin:10px 0}#mc-cola-p small{color:#6A6862;display:block;margin-top:2px}#mc-cola-p .e{color:#B3261E}' +
     '#mc-cola-p button{border:0;border-radius:10px;padding:10px 14px;font-weight:700;margin:6px 6px 0 0}#mc-cola-p .p{background:#16161A;color:#F4F2EC}#mc-cola-p .s{background:#E6E1D6;color:#17181A}';
   var NOMBRES = { crear: 'Nueva inspección o recorrido', guardar: 'Cambio en una inspección', subirFoto: 'Foto', subirFotoPr: 'Foto de proveedor',
-    generarTrabajos: 'Tickets desde hallazgos', crearTrabajo: 'Nuevo ticket', guardarTrabajo: 'Cambio en un ticket', solicitarInsumosTicket: 'Insumos para un ticket',
+    generarTrabajos: 'Tickets desde hallazgos', crearTrabajo: 'Nuevo ticket', guardarTrabajo: 'Cambio en un ticket', solicitarInsumosTicket: 'Insumos para un ticket', solicitarConfirmacion: 'Confirmación a Helpdesk',
     marcarSinInsumos: 'Ticket sin insumos', crearRetiro: 'Solicitud de retiro', cancelarRetiro: 'Cancelación de retiro', guardarSolicitud: 'Mantenimiento de un equipo',
     crearCorrectivo: 'Correctivo', cerrarSesion: 'Cierre de sesión' };
   function describir(it) {
