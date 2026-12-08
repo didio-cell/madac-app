@@ -374,9 +374,11 @@
   };
 
   /* ---------- aviso en pantalla ---------- */
-  var CSS = '#mc-cola{position:fixed;left:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:99998;display:flex;align-items:center;gap:8px;' +
-    'background:#16161A;color:#F4F2EC;border:1px solid #C9A04A;border-radius:20px;padding:8px 14px;font:600 13px system-ui,-apple-system,Segoe UI,Roboto,sans-serif;' +
-    'box-shadow:0 4px 14px rgba(0,0,0,.25);max-width:calc(100% - 24px)}#mc-cola i{width:8px;height:8px;border-radius:50%;background:#C9A04A;flex:none}' +
+  // Aviso pequeño arriba, bajo el encabezado, para no tapar botones; se esconde con ventanas abiertas o mensajes en pantalla.
+  var CSS = '#mc-cola{position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 58px);z-index:9000;display:flex;align-items:center;gap:6px;' +
+    'background:rgba(22,22,26,.92);color:#F4F2EC;border:1px solid #C9A04A;border-radius:14px;padding:4px 10px;font:600 11px system-ui,-apple-system,Segoe UI,Roboto,sans-serif;' +
+    'box-shadow:0 2px 8px rgba(0,0,0,.2);max-width:70%;white-space:nowrap}#mc-cola i{width:6px;height:6px;border-radius:50%;background:#C9A04A;flex:none}' +
+    '#mc-cola.oculto{display:none}' +
     '#mc-cola.err{border-color:#D9534F}#mc-cola.err i{background:#D9534F}#mc-cola.off i{background:#9A968C}' +
     '#mc-cola-p{position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;justify-content:center}' +
     '#mc-cola-p .b{background:#F4F2EC;color:#17181A;width:100%;max-width:560px;max-height:80vh;overflow:auto;border-radius:18px 18px 0 0;padding:18px 18px 28px;font:14px system-ui,-apple-system,Segoe UI,Roboto,sans-serif}' +
@@ -401,10 +403,11 @@
     var pend = C.items.filter(function (x) { return x.estado === 'pendiente'; }).length, err = C.items.length - pend;
     if (!pend && !err) { if (b) b.remove(); return; }
     if (!b) { b = document.createElement('button'); b.id = 'mc-cola'; b.type = 'button'; b.onclick = panel; document.body.appendChild(b); }
-    var off = !enLinea();
-    b.className = err ? 'err' : off ? 'off' : '';
-    b.innerHTML = '<i></i>' + (err ? err + ' cambio' + (err === 1 ? '' : 's') + ' no se pudo enviar · Ver'
-      : (off ? 'Sin señal · ' : C.enviando ? 'Enviando · ' : 'Por enviar · ') + pend + ' cambio' + (pend === 1 ? '' : 's'));
+    var off = !enLinea(), m = document.getElementById('modal'), t = document.getElementById('toast');
+    var tapa = (m && !m.hidden) || (t && !t.hidden) || !!document.getElementById('mc-cola-p');
+    b.className = (err ? 'err' : off ? 'off' : '') + (tapa && !err ? ' oculto' : '');
+    var txt = '<i></i>' + (err ? err + ' sin enviar · Ver' : (off ? 'Sin señal · ' : C.enviando ? 'Enviando · ' : 'Por enviar · ') + pend);
+    if (b.innerHTML !== txt) b.innerHTML = txt;
   }
   function esc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function panel() {
@@ -428,6 +431,6 @@
     };
   }
   function confirmar(btn) { btn.dataset.ok = '1'; btn.textContent = 'Toca otra vez para descartar'; return false; }
-  setInterval(pintar, 2000);
+  setInterval(pintar, 600);
   window.addEventListener('offline', pintar);
 })();
