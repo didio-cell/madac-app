@@ -1,5 +1,5 @@
 /* MADAC · service worker: guarda la cáscara para abrir sin señal. */
-var CACHE = 'madac-cascara-v2';
+var CACHE = 'madac-cascara-v3';
 var ARCHIVOS = ['./', 'index.html', 'madac.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png'];
 
