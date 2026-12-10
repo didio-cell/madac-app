@@ -32,7 +32,7 @@
   function yo() { var i = global('INFO') || {}; return { nombre: i.nombre || '', usuario: i.usuario || '', gestor: !!i.gestor }; }
   function enLinea() { return navigator.onLine !== false; }
   /** Errores que no son del servidor sino de la señal: la operación se queda en la cola y se reintenta. */
-  function transitorio(e) { return /^Sin conexi[oó]n|El servidor respondi[oó] 5\d\d|El servidor respondi[oó] 429|tard[oó] demasiado/i.test(String((e && e.message) || e)); }
+  function transitorio(e) { return /^Sin conexi[oó]n|El servidor respondi[oó] 5\d\d|El servidor respondi[oó] 429|tard[oó] demasiado|candado|Lock wait|too many times/i.test(String((e && e.message) || e)); }
   function huella(pin) { var h = 5381, t = String(pin || ''); for (var i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return 'h' + (h >>> 0).toString(36) + '_' + t.length; }
 
   /* ---------- IndexedDB: ops (la cola), fotos (las tomadas sin señal) y kv (varios) ---------- */
