@@ -221,6 +221,8 @@
     }
     a = cambia(a);
     if (it.foto) {
+      // 10 dic: con señal la foto se envía directo y todavía no está guardada en el celular (solo se guarda si va a la cola)
+      if (it.b64) { a[3] = it.b64; return Promise.resolve(a); }
       return leerUno('fotos', it.foto).then(function (f) {
         if (!f) throw new Error('La foto ya no está en el celular.');
         a[3] = f.b64; return a;
